@@ -1106,15 +1106,113 @@ elif page == "🗄️ Sensor Data":
 elif page == "⏱️ Real-Time Monitoring":
 
     # LATEST ENGINE DATA
-    latest_row = engine_df.iloc[-1]
+    
+    # CYCLE-BY-CYCLE SIMULATION
+    engine_data = engine_df.reset_index(drop=True).copy()
+    total_cycles = len(engine_data)
 
+    cycle_key = f"realtime_cycle_{fd_choice}_{int(engine_id)}"
+
+    if cycle_key not in st.session_state:
+        st.session_state[cycle_key] = total_cycles - 1
+
+    st.markdown("### Live Cycle Simulation")
+
+    prev_col, slider_col, next_col = st.columns([1, 5, 1])
+
+    with prev_col:
+        if st.button("◀ Previous", key="realtime_prev"):
+            st.session_state[cycle_key] = max(
+                0, st.session_state[cycle_key] - 1
+            )
+
+    with next_col:
+        if st.button("Next ▶", key="realtime_next"):
+            st.session_state[cycle_key] = min(
+                total_cycles - 1,
+                st.session_state[cycle_key] + 1
+            )
+
+    with slider_col:
+        selected_index = st.slider(
+            "Select Engine Cycle",
+            min_value=0,
+            max_value=total_cycles - 1,
+            key=cycle_key
+        )
+
+    latest_row = engine_data.iloc[selected_index]
     current_cycle = int(latest_row["cycle"])
-    current_rul = float(rul_pred)
+
+    rul_values = np.asarray(rul_series).reshape(-1)
+
+    if len(rul_values) == total_cycles:
+        current_rul = max(0.0, float(rul_values[selected_index]))
+    else:
+        current_rul = max(0.0, float(rul_pred))
+
+    if current_rul <= 30:
+        risk_label = "Critical"
+        health_label = "Critical"
+        maintenance_alert = "Immediate inspection required"
+    elif current_rul <= 60:
+        risk_label = "Warning"
+        health_label = "Warning"
+        maintenance_alert = "Schedule preventive maintenance"
+    else:
+        risk_label = "Normal"
+        health_label = "Healthy"
+        maintenance_alert = "Continue routine monitoring"
 
     sensor_options = [
-        c for c in engine_df.columns
+        c for c in engine_data.columns
         if c.startswith("sensor_")
     ]
+
+    st.progress(
+        (selected_index + 1) / total_cycles,
+        text=f"Simulation Progress: {selected_index + 1}/{total_cycles} cycles"
+    )
+
+    alert_colors = {
+        "Critical": "#dc2626",
+        "Warning": "#d97706",
+        "Normal": "#16a34a"
+    }
+
+    alert_color = alert_colors[risk_label]
+
+    st.markdown(
+        f"""
+        <div style="
+            background:#ffffff;
+            border:1px solid #e2e8f0;
+            border-left:6px solid {alert_color};
+            border-radius:10px;
+            padding:15px;
+            margin-bottom:18px;
+        ">
+            <div style="
+                color:{alert_color};
+                font-size:17px;
+                font-weight:800;
+            ">
+                {risk_label} — {maintenance_alert}
+            </div>
+            <div style="
+                color:#475569;
+                font-size:13px;
+                margin-top:6px;
+            ">
+                Engine #{int(engine_id):02d}
+                | Current Cycle: {current_cycle}
+                | Remaining Useful Life: {current_rul:.1f} cycles
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
 
     # HEADER
     st.markdown(
@@ -1811,59 +1909,363 @@ elif page == "🔍 Anomaly Detection":
 # ==========================================================================
 # PAGE 4 — MAINTENANCE
 # ==========================================================================
+# elif page == "🔧 Maintenance":
+    # m1, m2, m3 = st.columns(3)
+    # with m1:
+    #     st.markdown(
+    #         f"""<div class="kpi-card"><div class="kpi-label">📊 Predicted RUL</div>
+    #         <div class="kpi-value">{rul_pred:,.0f} cycles</div>
+    #         <div class="kpi-sub">{'Model prediction' if model_used else 'Heuristic estimate'}</div></div>""",
+    #         unsafe_allow_html=True)
+    # with m2:
+    #     st.markdown(
+    #         f"""<div class="kpi-card"><div class="kpi-label">❤️ Health Level</div>
+    #         <div class="kpi-value" style="color:{health_color};">{health_label}</div></div>""",
+    #         unsafe_allow_html=True)
+    # with m3:
+    #     st.markdown(
+    #         f"""<div class="kpi-card"><div class="kpi-label">🚨 Risk Status</div>
+    #         <div class="kpi-value" style="color:{health_color};">{risk_label}</div></div>""",
+    #         unsafe_allow_html=True)
+
+    # rul_series, _ = predict_rul_batch(model, scaler, engine_df, features)
+    
+    # st.markdown(
+    #     """<div class="panel-card">
+    #     <div class="panel-title">📉 RUL Trend Across Cycles</div>
+    #     <div class="panel-sub">How the predicted remaining useful life changes cycle by cycle.</div>
+    #     </div>""", unsafe_allow_html=True)
+    # fig3 = go.Figure()
+
+    # valid_mask = ~np.isnan(rul_series)
+    # fig3.add_trace(go.Scatter(
+    #                             x=engine_df.loc[valid_mask, "cycle"],
+    #                             y=rul_series[valid_mask],
+    #                             mode="lines",
+    #                            line=dict(color="#dc2626", width=2), fill="tozeroy",
+    #                            fillcolor="rgba(220,38,38,0.08)"))
+    # fig3.add_hline(y=30, line_dash="dash", line_color="#f59e0b", annotation_text="Critical threshold")
+    # fig3.update_layout(**styled_layout(
+    #     height=320, margin=dict(l=10, r=10, t=10, b=10),
+    #     xaxis_title="Engine Cycle", yaxis_title="Predicted RUL"))
+    # st.plotly_chart(fig3, use_container_width=True, key="maint_rul_trend_chart")
+
+    # if rul_pred < 30:
+    #     st.markdown(
+    #         f"""<div class="alert-box"><b>⚠️ Maintenance Alert</b><br/>
+    #         Predicted RUL is only <b>{rul_pred:,.0f} cycles</b> for Engine #{int(engine_id):02d}.
+    #         Schedule an inspection soon to avoid unplanned downtime.</div>""", unsafe_allow_html=True)
+    # else:
+    #     st.markdown(
+    #         f"""<div class="alert-box"><b>✅ No Urgent Action Needed</b><br/>
+    #         Predicted RUL is <b>{rul_pred:,.0f} cycles</b>. Engine parameters are within expected operating bounds.
+    #         </div>""", unsafe_allow_html=True)
+
+    # render_ai_recommendation_panel(rul_pred, health_label, hpc_change, risk_label, cycle_now)
+
+
+
+
+# ==========================================================================
+# PAGE 4 — MAINTENANCE
+# ==========================================================================
 elif page == "🔧 Maintenance":
+
+    # --------------------------------------------------
+    # LOAD PREDICTIVE MAINTENANCE RESULTS
+    # --------------------------------------------------
+    MAINTENANCE_PATH = os.path.join(
+        BASE_DIR,
+        "predictive_maintenance_results.csv"
+    )
+
+    maintenance_row = None
+
+    try:
+        if os.path.exists(MAINTENANCE_PATH):
+
+            maintenance_df = pd.read_csv(MAINTENANCE_PATH)
+
+            maintenance_row = maintenance_df[
+                maintenance_df["engine"] == int(engine_id)
+            ]
+
+            if not maintenance_row.empty:
+                maintenance_row = maintenance_row.iloc[0]
+
+    except Exception as e:
+        st.error(f"Predictive maintenance data error: {e}")
+
+    # --------------------------------------------------
+    # EXISTING KPI CARDS
+    # --------------------------------------------------
     m1, m2, m3 = st.columns(3)
+
     with m1:
         st.markdown(
-            f"""<div class="kpi-card"><div class="kpi-label">📊 Predicted RUL</div>
-            <div class="kpi-value">{rul_pred:,.0f} cycles</div>
-            <div class="kpi-sub">{'Model prediction' if model_used else 'Heuristic estimate'}</div></div>""",
-            unsafe_allow_html=True)
+            f"""
+            <div class="kpi-card">
+                <div class="kpi-label">Predicted RUL</div>
+                <div class="kpi-value">{rul_pred:,.1f} cycles</div>
+                <div class="kpi-sub">
+                    {'Improved model prediction' if model_used else 'Heuristic estimate'}
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
     with m2:
         st.markdown(
-            f"""<div class="kpi-card"><div class="kpi-label">❤️ Health Level</div>
-            <div class="kpi-value" style="color:{health_color};">{health_label}</div></div>""",
-            unsafe_allow_html=True)
+            f"""
+            <div class="kpi-card">
+                <div class="kpi-label">Engine Health</div>
+                <div class="kpi-value" style="color:{health_color};">
+                    {health_label}
+                </div>
+                <div class="kpi-sub">Current engine condition</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
     with m3:
         st.markdown(
-            f"""<div class="kpi-card"><div class="kpi-label">🚨 Risk Status</div>
-            <div class="kpi-value" style="color:{health_color};">{risk_label}</div></div>""",
-            unsafe_allow_html=True)
+            f"""
+            <div class="kpi-card">
+                <div class="kpi-label">Risk Status</div>
+                <div class="kpi-value" style="color:{health_color};">
+                    {risk_label}
+                </div>
+                <div class="kpi-sub">Engine failure risk</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
 
-    rul_series, _ = predict_rul_batch(model, scaler, engine_df, features)
-    
+    # --------------------------------------------------
+    # RUL TREND CHART
+    # --------------------------------------------------
+    rul_series, _ = predict_rul_batch(
+        model, scaler, engine_df, features
+    )
+
     st.markdown(
-        """<div class="panel-card">
-        <div class="panel-title">📉 RUL Trend Across Cycles</div>
-        <div class="panel-sub">How the predicted remaining useful life changes cycle by cycle.</div>
-        </div>""", unsafe_allow_html=True)
+        """
+        <div class="panel-card">
+            <div class="panel-title">RUL Trend Across Cycles</div>
+            <div class="panel-sub">
+                Predicted remaining useful life across engine cycles.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
     fig3 = go.Figure()
 
     valid_mask = ~np.isnan(rul_series)
-    fig3.add_trace(go.Scatter(
-                                x=engine_df.loc[valid_mask, "cycle"],
-                                y=rul_series[valid_mask],
-                                mode="lines",
-                               line=dict(color="#dc2626", width=2), fill="tozeroy",
-                               fillcolor="rgba(220,38,38,0.08)"))
-    fig3.add_hline(y=30, line_dash="dash", line_color="#f59e0b", annotation_text="Critical threshold")
-    fig3.update_layout(**styled_layout(
-        height=320, margin=dict(l=10, r=10, t=10, b=10),
-        xaxis_title="Engine Cycle", yaxis_title="Predicted RUL"))
-    st.plotly_chart(fig3, use_container_width=True, key="maint_rul_trend_chart")
 
-    if rul_pred < 30:
+    fig3.add_trace(
+        go.Scatter(
+            x=engine_df.loc[valid_mask, "cycle"],
+            y=rul_series[valid_mask],
+            mode="lines",
+            line=dict(color="#dc2626", width=2),
+            fill="tozeroy",
+            fillcolor="rgba(220,38,38,0.08)",
+            name="Predicted RUL"
+        )
+    )
+
+    fig3.add_hline(
+        y=30,
+        line_dash="dash",
+        line_color="#f59e0b",
+        annotation_text="Critical threshold"
+    )
+
+    fig3.update_layout(
+        **styled_layout(
+            height=320,
+            margin=dict(l=10, r=10, t=20, b=10),
+            xaxis_title="Engine Cycle",
+            yaxis_title="Predicted RUL"
+        )
+    )
+
+    st.plotly_chart(
+        fig3,
+        use_container_width=True,
+        key="maint_rul_trend_chart"
+    )
+
+    # --------------------------------------------------
+    # PREDICTIVE MAINTENANCE RESULTS
+    # --------------------------------------------------
+    st.markdown("---")
+    st.markdown(
+        """
+        <div class="panel-card">
+            <div class="panel-title">Predictive Maintenance Analysis</div>
+            <div class="panel-sub">
+                Maintenance decision based on RUL, health score,
+                risk and sensor anomaly analysis.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    if maintenance_row is not None:
+
+        decision = str(maintenance_row["maintenance_decision"])
+        priority = str(maintenance_row["maintenance_priority"])
+        recommendation = str(maintenance_row["recommendation"])
+
+        anomaly_status = str(maintenance_row["anomaly_status"])
+        anomaly_count = int(maintenance_row["anomaly_count"])
+        anomaly_percentage = float(
+            maintenance_row["anomaly_percentage"]
+        )
+
+        maintenance_colors = {
+            "Critical": "#dc2626",
+            "Warning": "#d97706",
+            "Monitor": "#2563eb",
+            "Normal": "#16a34a"
+        }
+
+        priority_color = maintenance_colors.get(
+            priority, "#64748b"
+        )
+
+        p1, p2, p3 = st.columns(3)
+
+        with p1:
+            st.markdown(
+                f"""
+                <div class="kpi-card">
+                    <div class="kpi-label">Maintenance Decision</div>
+                    <div class="kpi-value" style="font-size:20px;">
+                        {decision}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+        with p2:
+            st.markdown(
+                f"""
+                <div class="kpi-card">
+                    <div class="kpi-label">Maintenance Priority</div>
+                    <div class="kpi-value" style="color:{priority_color};">
+                        {priority}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+        with p3:
+            st.markdown(
+                f"""
+                <div class="kpi-card">
+                    <div class="kpi-label">Health Score</div>
+                    <div class="kpi-value">
+                        {float(maintenance_row['health_score']):.2f}/100
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+        # SENSOR ANOMALY INFORMATION
+        st.markdown("### Sensor Anomaly Summary")
+
+        a1, a2, a3 = st.columns(3)
+
+        a1.metric("Anomaly Status", anomaly_status)
+        a2.metric("Abnormal Readings", f"{anomaly_count:,}")
+        a3.metric(
+            "Anomaly Percentage",
+            f"{anomaly_percentage:.2f}%"
+        )
+
+        # RECOMMENDATION
         st.markdown(
-            f"""<div class="alert-box"><b>⚠️ Maintenance Alert</b><br/>
-            Predicted RUL is only <b>{rul_pred:,.0f} cycles</b> for Engine #{int(engine_id):02d}.
-            Schedule an inspection soon to avoid unplanned downtime.</div>""", unsafe_allow_html=True)
+            f"""
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-left:5px solid {priority_color};
+                border-radius:10px;
+                padding:18px;
+                margin-top:15px;
+                color:#1e293b;
+            ">
+                <div style="
+                    font-size:17px;
+                    font-weight:700;
+                    margin-bottom:8px;
+                    color:#0f172a;
+                ">
+                    Maintenance Recommendation
+                </div>
+                <div style="font-size:14px;line-height:1.7;">
+                    {recommendation}
+                </div>
+                <div style="
+                    margin-top:12px;
+                    font-size:12px;
+                    color:#64748b;
+                ">
+                    Engine ID: {int(engine_id)}
+                    &nbsp; | &nbsp;
+                    Cycle: {int(maintenance_row['cycle'])}
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
     else:
-        st.markdown(
-            f"""<div class="alert-box"><b>✅ No Urgent Action Needed</b><br/>
-            Predicted RUL is <b>{rul_pred:,.0f} cycles</b>. Engine parameters are within expected operating bounds.
-            </div>""", unsafe_allow_html=True)
+        st.warning(
+            f"No predictive maintenance result found for "
+            f"Engine #{int(engine_id):02d}. "
+            "Run predictive_maintenance.py to generate updated results."
+        )
 
-    render_ai_recommendation_panel(rul_pred, health_label, hpc_change, risk_label, cycle_now)
+    # --------------------------------------------------
+    # EXISTING MAINTENANCE ALERT
+    # --------------------------------------------------
+    if rul_pred < 30:
+
+        st.error(
+            f"Maintenance Alert: Engine #{int(engine_id):02d} "
+            f"has only {rul_pred:.1f} cycles of predicted RUL. "
+            "Inspection is recommended."
+        )
+
+    else:
+
+        st.success(
+            f"Predicted RUL: {rul_pred:.1f} cycles. "
+            "Continue monitoring the engine condition."
+        )
+
+    # --------------------------------------------------
+    # EXISTING AI RECOMMENDATION PANEL
+    # --------------------------------------------------
+    render_ai_recommendation_panel(
+        rul_pred,
+        health_label,
+        hpc_change,
+        risk_label,
+        cycle_now
+    )
+
 
 st.caption(
     f"AeroGuard · Safer Skies, Smarter Engines · Dataset: {fd_choice} · "
