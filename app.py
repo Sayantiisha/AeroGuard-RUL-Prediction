@@ -1104,8 +1104,6 @@ elif page == "🗄️ Sensor Data":
 # PAGE — REAL-TIME ENGINE MONITORING
 # ==========================================================================
 elif page == "⏱️ Real-Time Monitoring":
-
-    # LATEST ENGINE DATA
     
     # CYCLE-BY-CYCLE SIMULATION
     engine_data = engine_df.reset_index(drop=True).copy()
