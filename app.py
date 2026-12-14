@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import plotly.graph_objects as go
+from sklearn.ensemble import IsolationForest
 
 try:
     import joblib
@@ -44,9 +45,15 @@ st.set_page_config(
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "gradient_boosting_model.pkl")
-SCALER_PATH = os.path.join(BASE_DIR, "scaler.pkl")
+# MODEL_PATH = os.path.join(BASE_DIR, "gradient_boosting_model.pkl")
+# SCALER_PATH = os.path.join(BASE_DIR, "scaler.pkl")
+# DATA_DIR = os.path.join(BASE_DIR, "data")
+
+MODEL_PATH = os.path.join(BASE_DIR, "improved_rul_model.pkl")
+SCALER_PATH = os.path.join(BASE_DIR, "improved_scaler.pkl")
+FEATURES_PATH = os.path.join(BASE_DIR, "improved_rul_features.pkl")
 DATA_DIR = os.path.join(BASE_DIR, "data")
+
 
 COLS = (
     ["unit", "cycle", "op1", "op2", "op3"]
@@ -206,13 +213,15 @@ def generate_demo_data(fd_choice: str, n_units: int = 8) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+
 @st.cache_data(show_spinner=False)
 def load_dataset(fd_choice: str) -> pd.DataFrame:
     patterns = [
         f"test_{fd_choice}.txt", f"test_{fd_choice}.csv",
-        f"test {fd_choice} descriptive.txt", f"test {fd_choice} descriptive.csv",
-        f"*{fd_choice}*descriptive*", f"*{fd_choice}*.txt", f"*{fd_choice}*.csv",
+        f"*{fd_choice}*descriptive*", f"*{fd_choice}*.txt",
+        f"*{fd_choice}*.csv",
     ]
+
     found = None
     if os.path.isdir(DATA_DIR):
         for pat in patterns:
@@ -225,68 +234,164 @@ def load_dataset(fd_choice: str) -> pd.DataFrame:
         try:
             if found.endswith(".csv"):
                 df = pd.read_csv(found)
-            else:
-                df = pd.read_csv(found, sep=r"\s+", header=None, engine="python")
-            df = df.dropna(axis=1, how="all")
-            if df.shape[1] >= len(COLS):
-                df = df.iloc[:, : len(COLS)]
-                df.columns = COLS
-            else:
-                df.columns = [f"col_{i}" for i in range(df.shape[1])]
-                rename = {c: n for c, n in zip(df.columns, COLS)}
-                df = df.rename(columns=rename)
-            return df
-        except Exception:
-            pass
+                df.columns = [str(c).strip() for c in df.columns]
 
+                # Keep original descriptive columns for the improved model.
+                if "engine" in df.columns and "unit" not in df.columns:
+                    df = df.rename(columns={"engine": "unit"})
+
+                if "unit" not in df.columns:
+                    df = df.rename(columns={df.columns[0]: "unit"})
+
+                # Add generic aliases for the existing dashboard.
+                if "cycle" not in df.columns and len(df.columns) > 1:
+                    df = df.rename(columns={df.columns[1]: "cycle"})
+
+                for i in range(1, 4):
+                    source = f"op_setting_{i}"
+                    target = f"op{i}"
+                    if source in df.columns and target not in df.columns:
+                        df[target] = df[source]
+
+                # Positional sensor aliases; original descriptive names remain.
+                original_sensor_cols = list(df.columns[5:26])
+                for i, source in enumerate(original_sensor_cols, start=1):
+                    target = f"sensor_{i}"
+                    if target not in df.columns:
+                        df[target] = df[source]
+
+                return df
+
+            # Standard NASA whitespace-separated TXT format.
+            df = pd.read_csv(
+                found, sep=r"\s+", header=None, engine="python"
+            )
+            df = df.dropna(axis=1, how="all")
+            df = df.iloc[:, :26]
+            df.columns = COLS
+            return df
+
+        except Exception as e:
+            st.warning(f"Dataset loading issue: {e}")
+
+    st.warning("Dataset file not found. Demo data is being used.")
     return generate_demo_data(fd_choice)
+
 
 
 @st.cache_resource(show_spinner=False)
 def load_model_and_scaler():
-    model, scaler = None, None
+    model, scaler, features = None, None, None
+
     if joblib is not None:
         try:
-            if os.path.exists(MODEL_PATH):
-                model = joblib.load(MODEL_PATH)
-        except Exception:
-            model = None
-        try:
-            if os.path.exists(SCALER_PATH):
-                scaler = joblib.load(SCALER_PATH)
-        except Exception:
-            scaler = None
-    return model, scaler
+            model = joblib.load(MODEL_PATH)
+            scaler = joblib.load(SCALER_PATH)
+            features = joblib.load(FEATURES_PATH)
+        except Exception as e:
+            st.error(f"Improved model loading failed: {e}")
+
+    return model, scaler, features
 
 
-def predict_rul_batch(model, scaler, frame: pd.DataFrame):
-    """Vectorized RUL prediction for every row in `frame`."""
-    feature_cols = [c for c in frame.columns if c not in ("unit", "cycle")]
-    X = frame[feature_cols].values.astype(float)
+def prepare_improved_features(frame):
+    df = frame.copy()
 
-    if model is not None:
-        try:
-            n_expected = getattr(scaler, "n_features_in_", None) or getattr(
-                model, "n_features_in_", X.shape[1]
-            )
-            if X.shape[1] > n_expected:
-                X = X[:, :n_expected]
-            elif X.shape[1] < n_expected:
-                X = np.pad(X, ((0, 0), (0, n_expected - X.shape[1])))
-            if scaler is not None:
-                X = scaler.transform(X)
-            preds = model.predict(X)
-            return np.ravel(preds).astype(float), True
-        except Exception:
-            pass
+    # Model training used the column name "engine".
+    if "engine" not in df.columns:
+        if "unit" in df.columns:
+            df["engine"] = df["unit"]
+        else:
+            raise ValueError("Engine ID column is missing.")
 
-    cycles = frame["cycle"].values if "cycle" in frame else np.arange(1, len(frame) + 1)
-    heuristic = np.maximum(5.0, 220 - cycles * 0.9)
-    return heuristic, False
+    required_raw = [
+        "cycle",
+        "Fan inlet temperature (°R)",
+        "LPC outlet temperature (°R)",
+        "HPC outlet temperature (°R)",
+    ]
+
+    missing = [c for c in required_raw if c not in df.columns]
+
+    if missing:
+        raise ValueError(
+            "Required descriptive sensor columns missing: "
+            + ", ".join(missing)
+        )
+
+    df = df.sort_values(["engine", "cycle"]).copy()
+    grouped = df.groupby("engine")
+
+    df["temperature_difference"] = (
+        df["HPC outlet temperature (°R)"]
+        - df["LPC outlet temperature (°R)"]
+    )
+
+    df["HPC_temperature_rolling_mean"] = (
+        grouped["HPC outlet temperature (°R)"]
+        .transform(lambda x: x.rolling(3, min_periods=3).mean())
+    )
+
+    df["HPC_temperature_rolling_std"] = (
+        grouped["HPC outlet temperature (°R)"]
+        .transform(lambda x: x.rolling(3, min_periods=3).std())
+    )
+
+    df["HPC_temperature_rolling_5"] = (
+        grouped["HPC outlet temperature (°R)"]
+        .transform(lambda x: x.rolling(5, min_periods=5).mean())
+    )
+
+    df["LPC_temperature_rolling_mean"] = (
+        grouped["LPC outlet temperature (°R)"]
+        .transform(lambda x: x.rolling(5, min_periods=5).mean())
+    )
+
+    df["HPC_temperature_trend"] = (
+        grouped["HPC outlet temperature (°R)"]
+        .transform(lambda x: x.diff())
+    )
+
+    df["cycle_temperature_interaction"] = (
+        df["cycle"] * df["temperature_difference"]
+    )
+
+    return df
 
 
-def predict_rul_row(model, scaler, row: pd.Series):
-    preds, used = predict_rul_batch(model, scaler, pd.DataFrame([row]))
+def predict_rul_batch(model, scaler, frame, features):
+    try:
+        df = prepare_improved_features(frame)
+    except Exception as e:
+        st.error(f"Feature engineering failed: {e}")
+        cycles = frame["cycle"].to_numpy(dtype=float)
+        return np.maximum(5.0, 220 - cycles * 0.9), False
+
+    predictions = np.full(len(df), np.nan, dtype=float)
+
+    if model is None or scaler is None or features is None:
+        cycles = df["cycle"].to_numpy(dtype=float)
+        return np.maximum(5.0, 220 - cycles * 0.9), False
+
+    valid = df[features].notna().all(axis=1)
+
+    if valid.any():
+        X = df.loc[valid, features].astype(float)
+        X_scaled = scaler.transform(X)
+        predictions[valid.to_numpy()] = np.maximum(
+            0, model.predict(X_scaled)
+        )
+
+    return predictions, True
+
+
+# def predict_rul_row(model, scaler, row: pd.Series):
+#     preds, used = predict_rul_batch(model, scaler, pd.DataFrame([row]))
+#     return float(preds[0]), used
+def predict_rul_row(model, scaler, row: pd.Series, features):
+    preds, used = predict_rul_batch(
+        model, scaler, pd.DataFrame([row]), features
+    )
     return float(preds[0]), used
 
 
@@ -337,6 +442,72 @@ def render_ai_recommendation_panel(rul_pred, health_label, hpc_change, risk_labe
     )
 
 
+## anomaly detection function
+
+def detect_sensor_anomalies(engine_data):
+    results = []
+
+    sensor_cols = [
+        col for col in engine_data.columns
+        if col.startswith("sensor_")
+    ]
+
+    for sensor in sensor_cols:
+        values = pd.to_numeric(
+            engine_data[sensor], errors="coerce"
+        ).dropna()
+
+        if len(values) < 10 or values.nunique() < 2:
+            continue
+
+        try:
+            detector = IsolationForest(
+                contamination=0.05,
+                random_state=42,
+                n_estimators=100
+            )
+
+            predictions = detector.fit_predict(
+                values.to_numpy().reshape(-1, 1)
+            )
+
+            anomaly_count = int((predictions == -1).sum())
+            latest_value = float(values.iloc[-1])
+            latest_anomaly = int(predictions[-1] == -1)
+
+            results.append({
+                "Sensor": sensor,
+                "Sensor Name": SENSOR_LABELS.get(sensor, sensor),
+                "Latest Value": latest_value,
+                "Anomaly Count": anomaly_count,
+                "Latest Status": (
+                    "Anomaly" if latest_anomaly else "Normal"
+                )
+            })
+
+        except Exception:
+            continue
+
+    result_df = pd.DataFrame(results)
+
+    if result_df.empty:
+        return result_df, "Normal", 0
+
+    abnormal_count = int(
+        (result_df["Latest Status"] == "Anomaly").sum()
+    )
+
+    if abnormal_count >= 3:
+        overall_status = "Critical"
+    elif abnormal_count >= 1:
+        overall_status = "Warning"
+    else:
+        overall_status = "Normal"
+
+    return result_df, overall_status, abnormal_count
+
+
+
 def compute_category_shares(engine_df: pd.DataFrame):
     """Category % is computed live from this engine's actual data,
     so it changes whenever the selection changes."""
@@ -371,7 +542,14 @@ with st.sidebar:
 
     page = st.radio(
         "Navigation",
-        ["🏠 Dashboard", "📈 Engine Monitoring", "🗄️ Sensor Data", "🔧 Maintenance"],
+        [
+            "🏠 Dashboard",
+            "📈 Engine Monitoring",
+            "⏱️ Real-Time Monitoring",
+            "🗄️ Sensor Data",
+            "🔍 Anomaly Detection",
+            "🔧 Maintenance"
+        ],
         label_visibility="collapsed",
         key="nav_page",
     )
@@ -402,8 +580,54 @@ if engine_df.empty:
 latest = engine_df.iloc[-1]
 prev = engine_df.iloc[-2] if len(engine_df) > 1 else latest
 
-model, scaler = load_model_and_scaler()
-rul_pred, model_used = predict_rul_row(model, scaler, latest)
+# model, scaler = load_model_and_scaler()
+# rul_pred, model_used = predict_rul_row(model, scaler, latest)
+
+engine_df = engine_df.sort_values("cycle").reset_index(drop=True)
+latest = engine_df.iloc[-1]
+prev = engine_df.iloc[-2] if len(engine_df) > 1 else latest
+
+model, scaler, features = load_model_and_scaler()
+
+rul_series, model_used = predict_rul_batch(
+    model, scaler, engine_df, features
+)
+
+valid_rul = rul_series[~np.isnan(rul_series)]
+
+if len(valid_rul) > 0:
+    rul_pred = float(valid_rul[-1])
+else:
+    rul_pred = max(5.0, 220 - float(latest["cycle"]) * 0.9)
+    model_used = False
+
+# ==========================================
+# ENGINE HEALTH SCORE INTEGRATION
+# ==========================================
+
+HEALTH_PATH = os.path.join(BASE_DIR, "engine_health_scores.csv")
+
+health_score = 100.0
+health_status = "Healthy"
+health_recommendation = "Normal Monitoring"
+
+try:
+    health_df = pd.read_csv(HEALTH_PATH)
+
+    health_row = health_df[
+        health_df["Engine ID"] == int(engine_id)
+    ]
+
+    if not health_row.empty:
+        health_score = float(health_row.iloc[0]["Health Score"])
+        health_status = str(health_row.iloc[0]["Health Status"])
+        health_recommendation = str(
+            health_row.iloc[0]["Recommendation"]
+        )
+
+except Exception as e:
+    st.warning(f"Health score unavailable: {e}")
+
 
 hpc_col = "sensor_3" if "sensor_3" in engine_df else engine_df.columns[5]
 lpc_col = "sensor_2" if "sensor_2" in engine_df else engine_df.columns[6]
@@ -434,8 +658,10 @@ category_shares = compute_category_shares(engine_df)
 page_titles = {
     "🏠 Dashboard": ("Aircraft Engine Monitoring Center", "Real-time sensor monitoring and predictive maintenance dashboard"),
     "📈 Engine Monitoring": ("Engine Monitoring", "Deep-dive sensor trends for the selected engine"),
+    "⏱️ Real-Time Monitoring": ("Real-Time Engine Monitoring", "Monitor current engine readings, health status and predicted RUL."),
     "🗄️ Sensor Data": ("Sensor Data", "Raw sensor readings and descriptive statistics"),
     "🔧 Maintenance": ("Maintenance Center", "Health status, RUL trend and AI-driven recommendations"),
+    "🔍 Anomaly Detection": ("Sensor Anomaly Detection", "Isolation Forest-based abnormal sensor identification"),
 }
 title_text, sub_text = page_titles[page]
 st.markdown(
@@ -550,42 +776,176 @@ if page == "🏠 Dashboard":
             </table>
             </div>""", unsafe_allow_html=True)
 
-    c3, c4 = st.columns([2, 1])
-    with c3:
-        st.markdown(
-            """<div class="panel-card">
+
+
+    # =========================================================
+    # CURRENT SENSOR STATUS — FULL WIDTH
+    # =========================================================
+    st.markdown(
+        """
+        <div class="panel-card">
             <div class="panel-title">🩺 Current Sensor Status</div>
             <div class="panel-sub">Live values from engine sensors.</div>
-            </div>""", unsafe_allow_html=True)
-        s1, s2, s3, s4 = st.columns(4)
-        for col, label, val, unit_ in [
-            (s1, "HPC Temperature", hpc_temp, "°C"), (s2, "LPC Temperature", lpc_temp, "°C"),
-            (s3, "Temp. Difference", hpc_temp - lpc_temp, "°C"), (s4, "Pressure", pressure, "psia"),
-        ]:
-            with col:
-                st.markdown(
-                    f"""<div class="panel-card" style="text-align:center;">
-                    <div style="font-size:13px;color:#6b7484;font-weight:600;">{label}</div>
-                    <div style="font-size:22px;font-weight:800;margin:6px 0;">{val:,.1f} {unit_}</div>
-                    <span class="status-pill">Normal</span>
-                    </div>""", unsafe_allow_html=True)
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
 
-    with c4:
-        gauge = go.Figure(go.Indicator(
-            mode="gauge+number", value=rul_pred,
-            number={"suffix": " cyc", "font": {"size": 26, "color": TEXT_DARK}},
-            gauge={"axis": {"range": [0, max(200, rul_pred * 1.2)], "tickcolor": TEXT_DARK},
-                   "bar": {"color": health_color}, "bgcolor": "#eef1f8"},
-            domain={"x": [0, 1], "y": [0, 1]}))
-        gauge.update_layout(height=230, margin=dict(l=10, r=10, t=30, b=0),
-                             paper_bgcolor="white", font=dict(color=TEXT_DARK))
-        st.markdown('<div class="panel-card"><div class="panel-title">❤️ Engine Health Status</div></div>', unsafe_allow_html=True)
-        st.plotly_chart(gauge, use_container_width=True, key="dash_gauge_chart")
-        st.markdown(
-            f"""<div class="panel-card">
-            Health Level: <b style="color:{health_color};">{health_label}</b><br/>
-            Risk Status: <b>{risk_label}</b>
-            </div>""", unsafe_allow_html=True)
+    s1, s2, s3, s4 = st.columns(4)
+
+    sensor_items = [
+        (s1, "HPC Temperature", hpc_temp, "°C"),
+        (s2, "LPC Temperature", lpc_temp, "°C"),
+        (s3, "Temp. Difference", hpc_temp - lpc_temp, "°C"),
+        (s4, "Pressure", pressure, "psia"),
+    ]
+
+    for col, label, val, unit_ in sensor_items:
+        with col:
+            st.markdown(
+                f"""
+                <div class="panel-card" style="text-align:center;">
+                    <div style="font-size:13px;color:#6b7484;font-weight:600;">
+                        {label}
+                    </div>
+                    <div style="font-size:22px;font-weight:800;margin:6px 0;">
+                        {val:,.1f} {unit_}
+                    </div>
+                    <span class="status-pill">Normal</span>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+    # =========================================================
+    # ENGINE HEALTH STATUS — FULL WIDTH
+    # =========================================================
+    st.markdown(
+        """
+        <div class="panel-card">
+            <div class="panel-title">❤️ Engine Health Status</div>
+            <div class="panel-sub">Remaining useful life indicator.</div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    gauge = go.Figure(
+        go.Indicator(
+            mode="gauge+number",
+            value=rul_pred,
+            number={
+                "suffix": " cyc",
+                "font": {"size": 26, "color": TEXT_DARK}
+            },
+            gauge={
+                "axis": {
+                    "range": [0, max(200, rul_pred * 1.2)],
+                    "tickcolor": TEXT_DARK
+                },
+                "bar": {"color": health_color},
+                "bgcolor": "#eef1f8"
+            },
+            domain={"x": [0, 1], "y": [0, 1]}
+        )
+    )
+
+    gauge.update_layout(
+        height=280,
+        margin=dict(l=20, r=20, t=20, b=20),
+        paper_bgcolor="white",
+        font=dict(color=TEXT_DARK)
+    )
+
+    st.plotly_chart(
+        gauge,
+        use_container_width=True,
+        key="dash_gauge_chart"
+    )
+
+    # =========================================================
+    # HEALTH INFORMATION — FULL WIDTH
+    # =========================================================
+   
+    health_html = f"""<style>
+.health-info-grid {{
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    width: 100%;
+    margin: 15px 0;
+}}
+.health-info-card {{
+    background: linear-gradient(145deg, #172033, #111827);
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 16px 12px;
+    min-width: 0;
+    min-height: 115px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    box-sizing: border-box;
+}}
+.health-info-label {{
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+    line-height: 1.4;
+}}
+.health-info-value {{
+    color: #f8fafc;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}}
+.health-info-value.recommendation {{
+    color: #fbbf24;
+    font-size: 13px;
+}}
+
+
+
+@media (max-width: 900px) {{
+    .health-info-grid {{
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }}
+}}
+@media (max-width: 500px) {{
+    .health-info-grid {{
+        grid-template-columns: 1fr;
+    }}
+}}
+</style>
+<div class="health-info-grid">
+<div class="health-info-card">
+<div class="health-info-label">HEALTH LEVEL</div>
+<div class="health-info-value" style="color:{health_color};">{health_label}</div>
+</div>
+<div class="health-info-card">
+<div class="health-info-label">RISK STATUS</div>
+<div class="health-info-value" style="color:{health_color};">{risk_label}</div>
+</div>
+<div class="health-info-card">
+<div class="health-info-label">ENGINE HEALTH SCORE</div>
+<div class="health-info-value" style="color:{health_color};">{health_score:.1f} / 100</div>
+</div>
+<div class="health-info-card">
+<div class="health-info-label">HEALTH STATUS</div>
+<div class="health-info-value">{health_status}</div>
+</div>
+<div class="health-info-card">
+<div class="health-info-label">MAINTENANCE RECOMMENDATION</div>
+<div class="health-info-value recommendation">{health_recommendation}</div>
+</div>
+</div>"""
+
+    st.markdown(health_html, unsafe_allow_html=True)
+
+
 
     c5, c6, c7 = st.columns(3)
     with c5:
@@ -735,6 +1095,719 @@ elif page == "🗄️ Sensor Data":
     st.markdown('<div class="panel-title" style="margin-top:18px;">📊 Descriptive statistics</div>', unsafe_allow_html=True)
     st.dataframe(engine_df.describe().T, use_container_width=True)
 
+
+
+
+
+
+# ==========================================================================
+# PAGE — REAL-TIME ENGINE MONITORING
+# ==========================================================================
+elif page == "⏱️ Real-Time Monitoring":
+
+    # LATEST ENGINE DATA
+    latest_row = engine_df.iloc[-1]
+
+    current_cycle = int(latest_row["cycle"])
+    current_rul = float(rul_pred)
+
+    sensor_options = [
+        c for c in engine_df.columns
+        if c.startswith("sensor_")
+    ]
+
+    # HEADER
+    st.markdown(
+        """
+        <div style="
+            background:#ffffff;
+            border:1px solid #e2e8f0;
+            border-radius:14px;
+            padding:20px;
+            margin-bottom:18px;
+        ">
+            <div style="
+                color:#111827;
+                font-size:22px;
+                font-weight:800;
+            ">⏱️ Real-Time Engine Monitoring</div>
+            <div style="
+                color:#475569;
+                font-size:13px;
+                margin-top:7px;
+            ">
+                Latest available engine readings, health condition
+                and remaining useful life.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    # STATUS COLOR
+    monitoring_colors = {
+        "Healthy": "#16a34a",
+        "Warning": "#d97706",
+        "Critical": "#dc2626",
+        "Normal": "#16a34a"
+    }
+
+    monitoring_color = monitoring_colors.get(
+        health_label, "#2563eb"
+    )
+
+    # KPI CARDS
+    r1, r2, r3, r4 = st.columns(4)
+
+    with r1:
+        st.markdown(
+            f"""
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-radius:12px;
+                padding:16px;
+            ">
+                <div style="color:#64748b;font-size:12px;">
+                    ENGINE ID
+                </div>
+                <div style="
+                    color:#111827;
+                    font-size:25px;
+                    font-weight:800;
+                    margin-top:8px;
+                ">#{int(engine_id):02d}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    with r2:
+        st.markdown(
+            f"""
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-radius:12px;
+                padding:16px;
+            ">
+                <div style="color:#64748b;font-size:12px;">
+                    CURRENT CYCLE
+                </div>
+                <div style="
+                    color:#2563eb;
+                    font-size:25px;
+                    font-weight:800;
+                    margin-top:8px;
+                ">{current_cycle}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    with r3:
+        st.markdown(
+            f"""
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-radius:12px;
+                padding:16px;
+            ">
+                <div style="color:#64748b;font-size:12px;">
+                    PREDICTED RUL
+                </div>
+                <div style="
+                    color:#dc2626;
+                    font-size:25px;
+                    font-weight:800;
+                    margin-top:8px;
+                ">{current_rul:,.0f} cycles</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    with r4:
+        st.markdown(
+            f"""
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-radius:12px;
+                padding:16px;
+            ">
+                <div style="color:#64748b;font-size:12px;">
+                    HEALTH CONDITION
+                </div>
+                <div style="
+                    color:{monitoring_color};
+                    font-size:22px;
+                    font-weight:800;
+                    margin-top:8px;
+                ">{health_label}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    st.markdown(
+        "<div style='height:18px;'></div>",
+        unsafe_allow_html=True
+    )
+
+    # ENGINE STATUS PANEL
+    st.markdown(
+        f"""
+        <div style="
+            background:#ffffff;
+            border:1px solid #e2e8f0;
+            border-left:6px solid {monitoring_color};
+            border-radius:12px;
+            padding:18px;
+            margin-bottom:18px;
+        ">
+            <div style="
+                color:{monitoring_color};
+                font-size:19px;
+                font-weight:800;
+            ">
+                ● {risk_label}
+            </div>
+            <div style="
+                color:#475569;
+                font-size:13px;
+                margin-top:7px;
+            ">
+                Engine #{int(engine_id):02d}
+                | Dataset: {fd_choice}
+                | Latest Cycle: {current_cycle}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    # LATEST SENSOR READINGS
+    st.markdown(
+        "### 📡 Latest Sensor Readings"
+    )
+
+    if sensor_options:
+
+        latest_sensor_data = []
+
+        for sensor in sensor_options:
+            value = pd.to_numeric(
+                pd.Series([latest_row[sensor]]),
+                errors="coerce"
+            ).iloc[0]
+
+            if pd.notna(value):
+                latest_sensor_data.append({
+                    "Sensor ID": sensor,
+                    "Sensor Name": SENSOR_LABELS.get(sensor, sensor),
+                    "Latest Reading": round(float(value), 3)
+                })
+
+        latest_sensor_df = pd.DataFrame(latest_sensor_data)
+
+        st.dataframe(
+            latest_sensor_df,
+            use_container_width=True,
+            hide_index=True
+        )
+
+    else:
+        st.warning("No sensor columns found for this engine.")
+
+    # RECENT SENSOR TRENDS
+    st.markdown(
+        "### 📈 Recent Sensor Trends"
+    )
+
+    if sensor_options:
+
+        selected_monitor_sensors = st.multiselect(
+            "Select sensors to monitor",
+            sensor_options,
+            default=sensor_options[:4],
+            format_func=lambda s: (
+                f"{s} — {SENSOR_LABELS.get(s, s)}"
+            ),
+            key="realtime_sensor_select"
+        )
+
+        if selected_monitor_sensors:
+
+            recent_df = engine_df.tail(30)
+
+            fig_monitor = go.Figure()
+
+            for sensor in selected_monitor_sensors:
+                fig_monitor.add_trace(
+                    go.Scatter(
+                        x=recent_df["cycle"],
+                        y=recent_df[sensor],
+                        mode="lines+markers",
+                        name=SENSOR_LABELS.get(sensor, sensor),
+                        line=dict(width=2)
+                    )
+                )
+
+            fig_monitor.update_layout(
+                height=420,
+                paper_bgcolor="#ffffff",
+                plot_bgcolor="#ffffff",
+                font=dict(
+                    color="#1f2937",
+                    family="Arial"
+                ),
+                xaxis=dict(
+                    title="Engine Cycle",
+                    color="#334155",
+                    gridcolor="#343434"
+                ),
+                yaxis=dict(
+                    title="Sensor Reading",
+                    color="#334155",
+                    gridcolor="#e2e8f0"
+                ),
+                legend=dict(
+                    orientation="h",
+                    yanchor="bottom",
+                    y=1.02,
+                    xanchor="right",
+                    x=1
+                ),
+                margin=dict(l=15, r=15, t=45, b=15)
+            )
+
+            st.plotly_chart(
+                fig_monitor,
+                use_container_width=True,
+                key="realtime_monitor_chart"
+            )
+
+        else:
+            st.info("Select at least one sensor to view its trend.")
+
+    # MONITORING INFORMATION
+    st.markdown(
+        f"""
+        <div style="
+            background:#f8fafc;
+            border:1px solid #e2e8f0;
+            border-radius:10px;
+            padding:15px;
+            margin-top:15px;
+        ">
+            <div style="
+                color:#334155;
+                font-size:14px;
+                font-weight:700;
+            ">ℹ️ Monitoring Information</div>
+            <div style="
+                color:#475569;
+                font-size:12px;
+                line-height:1.8;
+                margin-top:7px;
+            ">
+                Latest available dataset reading: Cycle {current_cycle}.<br/>
+                Trend window: Last 30 recorded cycles.<br/>
+                RUL and health values are based on the currently loaded
+                prediction and engine data.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+# ==========================================================================
+# PAGE — SENSOR ANOMALY DETECTION
+# ==========================================================================
+elif page == "🔍 Anomaly Detection":
+
+    anomaly_df, overall_status, abnormal_count = detect_sensor_anomalies(
+        engine_df
+    )
+
+    status_colors = {
+        "Normal": "#16a34a",
+        "Warning": "#d97706",
+        "Critical": "#dc2626"
+    }
+
+    status_color = status_colors.get(overall_status, "#64748b")
+
+    # PAGE HEADER
+    st.markdown(
+        """
+        <div style="
+            background:#ffffff;
+            border:1px solid #e2e8f0;
+            border-radius:14px;
+            padding:20px;
+            margin-bottom:18px;
+            color:#111827;
+        ">
+            <div style="
+                font-size:22px;
+                font-weight:800;
+                color:#111827;
+            ">🔍 Sensor Anomaly Analysis</div>
+            <div style="
+                font-size:13px;
+                color:#475569;
+                margin-top:7px;
+            ">
+                Detect unusual sensor readings and identify abnormal
+                engine conditions.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    # KPI METRICS
+    a1, a2, a3 = st.columns(3)
+
+    with a1:
+        st.markdown(
+            f"""
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-radius:12px;
+                padding:18px;
+                min-height:105px;
+            ">
+                <div style="color:#475569;font-size:13px;font-weight:600;">
+                    Overall Anomaly Status
+                </div>
+                <div style="
+                    color:{status_color};
+                    font-size:25px;
+                    font-weight:800;
+                    margin-top:10px;
+                ">{overall_status}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    with a2:
+        st.markdown(
+            f"""
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-radius:12px;
+                padding:18px;
+                min-height:105px;
+            ">
+                <div style="color:#475569;font-size:13px;font-weight:600;">
+                    Abnormal Sensors
+                </div>
+                <div style="
+                    color:#dc2626;
+                    font-size:25px;
+                    font-weight:800;
+                    margin-top:10px;
+                ">{abnormal_count}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    with a3:
+        st.markdown(
+            f"""
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-radius:12px;
+                padding:18px;
+                min-height:105px;
+            ">
+                <div style="color:#475569;font-size:13px;font-weight:600;">
+                    Sensors Analysed
+                </div>
+                <div style="
+                    color:#2563eb;
+                    font-size:25px;
+                    font-weight:800;
+                    margin-top:10px;
+                ">{len(anomaly_df)}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+    st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
+
+    # ENGINE STATUS
+    st.markdown(
+        f"""
+        <div style="
+            background:#ffffff;
+            border:1px solid #e2e8f0;
+            border-left:6px solid {status_color};
+            border-radius:12px;
+            padding:18px 20px;
+            margin-bottom:18px;
+        ">
+            <div style="
+                color:{status_color};
+                font-size:19px;
+                font-weight:800;
+            ">
+                {overall_status} — Engine #{int(engine_id):02d}
+            </div>
+            <div style="
+                color:#475569;
+                font-size:13px;
+                margin-top:8px;
+            ">
+                Dataset: {fd_choice}
+                &nbsp; | &nbsp;
+                Current Cycle: {cycle_now}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    if anomaly_df.empty:
+
+        st.warning(
+            "Not enough valid sensor data to perform anomaly detection."
+        )
+
+    else:
+
+        # RESULTS TABLE HEADER
+        st.markdown(
+            """
+            <div style="
+                background:#ffffff;
+                border:1px solid #e2e8f0;
+                border-radius:12px;
+                padding:16px 20px;
+                margin-bottom:12px;
+            ">
+                <div style="
+                    color:#111827;
+                    font-size:18px;
+                    font-weight:800;
+                ">📊 Sensor Anomaly Results</div>
+                <div style="
+                    color:#475569;
+                    font-size:13px;
+                    margin-top:5px;
+                ">
+                    Latest sensor condition and historical anomaly count.
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+        display_df = anomaly_df.copy()
+
+        display_df["Status"] = display_df["Latest Status"].map(
+            lambda x: "🔴 Anomaly" if x == "Anomaly" else "🟢 Normal"
+        )
+
+        st.dataframe(
+            display_df[
+                [
+                    "Sensor",
+                    "Sensor Name",
+                    "Latest Value",
+                    "Anomaly Count",
+                    "Status"
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True
+        )
+
+        # ABNORMAL SENSOR ALERTS
+        abnormal_df = anomaly_df[
+            anomaly_df["Latest Status"] == "Anomaly"
+        ]
+
+        st.markdown(
+            """
+            <div style="
+                color:#111827;
+                font-size:19px;
+                font-weight:800;
+                margin-top:22px;
+                margin-bottom:12px;
+            ">🚨 Abnormal Sensors</div>
+            """,
+            unsafe_allow_html=True
+        )
+
+        if not abnormal_df.empty:
+
+            for _, row in abnormal_df.iterrows():
+
+                st.markdown(
+                    f"""
+                    <div style="
+                        background:#fff7ed;
+                        border:1px solid #fed7aa;
+                        border-left:5px solid #ea580c;
+                        border-radius:10px;
+                        padding:15px 18px;
+                        margin-bottom:12px;
+                        color:#7c2d12;
+                        line-height:1.8;
+                    ">
+                        <div style="
+                            color:#9a3412;
+                            font-size:16px;
+                            font-weight:800;
+                        ">
+                            ⚠️ {row['Sensor Name']}
+                        </div>
+                        <div style="color:#7c2d12;font-size:13px;">
+                            Sensor ID: {row['Sensor']}
+                        </div>
+                        <div style="color:#7c2d12;font-size:13px;">
+                            Latest Reading: {row['Latest Value']:.3f}
+                        </div>
+                        <div style="color:#7c2d12;font-size:13px;">
+                            Historical Anomalies: {row['Anomaly Count']}
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+
+        else:
+
+            st.markdown(
+                """
+                <div style="
+                    background:#f0fdf4;
+                    border:1px solid #bbf7d0;
+                    border-left:5px solid #16a34a;
+                    border-radius:10px;
+                    padding:15px 18px;
+                    color:#166534;
+                    font-weight:600;
+                ">
+                    ✅ No abnormal sensor readings detected in the latest cycle.
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+        # HISTORICAL ANOMALY CHART
+        st.markdown(
+            """
+            <div style="
+                color:#111827;
+                font-size:19px;
+                font-weight:800;
+                margin-top:24px;
+                margin-bottom:10px;
+                color:#166534;
+            ">📈 Historical Anomaly Count by Sensor</div>
+            """,
+            unsafe_allow_html=True
+        )
+
+        chart_df = anomaly_df.sort_values(
+            "Anomaly Count",
+            ascending=True
+        )
+
+        fig_anomaly = go.Figure()
+
+        fig_anomaly.add_trace(
+            go.Bar(
+                x=chart_df["Anomaly Count"],
+                y=chart_df["Sensor Name"],
+                orientation="h",
+                marker=dict(
+                    color=[
+                        "#dc2626" if x == "Anomaly" else "#16a34a"
+                        for x in chart_df["Latest Status"]
+                    ]
+                ),
+                text=chart_df["Anomaly Count"],
+                textposition="auto",
+                textfont=dict(
+                    color="#FFFFFF",
+                    size=12
+                )
+            )
+        )
+
+        fig_anomaly.update_layout(
+            height=550,
+            paper_bgcolor="#353535",
+            plot_bgcolor="#4e4e4e",
+            font=dict(
+                color="#1f2937",
+                family="Arial",
+                size=12
+            ),
+            xaxis=dict(
+                title="Historical Anomaly Count",
+                color="#FFFFFF",
+                gridcolor="#e2e8f0",
+                zerolinecolor="#cbd5e1"
+            ),
+            yaxis=dict(
+                title="Sensor",
+                color="#FFFFFF",
+                gridcolor="#ffffff"
+            ),
+            margin=dict(
+                l=10,
+                r=20,
+                t=20,
+                b=20
+            ),
+            showlegend=False
+        )
+
+        st.plotly_chart(
+            fig_anomaly,
+            use_container_width=True,
+            key="sensor_anomaly_chart"
+        )
+
+        st.markdown(
+            """
+            <div style="
+                background:#f8fafc;
+                border:1px solid #e2e8f0;
+                border-radius:8px;
+                padding:12px 15px;
+                color:#475569;
+                font-size:12px;
+                margin-top:10px;
+            ">
+                <b style="color:#334155;">Detection Method:</b>
+                Isolation Forest
+                &nbsp; | &nbsp;
+                <b style="color:#334155;">Contamination:</b> 5%
+                <br/>
+                Analysis is based on the selected engine's historical readings.
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+
+
 # ==========================================================================
 # PAGE 4 — MAINTENANCE
 # ==========================================================================
@@ -757,14 +1830,20 @@ elif page == "🔧 Maintenance":
             <div class="kpi-value" style="color:{health_color};">{risk_label}</div></div>""",
             unsafe_allow_html=True)
 
-    rul_series, _ = predict_rul_batch(model, scaler, engine_df)
+    rul_series, _ = predict_rul_batch(model, scaler, engine_df, features)
+    
     st.markdown(
         """<div class="panel-card">
         <div class="panel-title">📉 RUL Trend Across Cycles</div>
         <div class="panel-sub">How the predicted remaining useful life changes cycle by cycle.</div>
         </div>""", unsafe_allow_html=True)
     fig3 = go.Figure()
-    fig3.add_trace(go.Scatter(x=engine_df["cycle"], y=rul_series, mode="lines",
+
+    valid_mask = ~np.isnan(rul_series)
+    fig3.add_trace(go.Scatter(
+                                x=engine_df.loc[valid_mask, "cycle"],
+                                y=rul_series[valid_mask],
+                                mode="lines",
                                line=dict(color="#dc2626", width=2), fill="tozeroy",
                                fillcolor="rgba(220,38,38,0.08)"))
     fig3.add_hline(y=30, line_dash="dash", line_color="#f59e0b", annotation_text="Critical threshold")
@@ -790,3 +1869,5 @@ st.caption(
     f"AeroGuard · Safer Skies, Smarter Engines · Dataset: {fd_choice} · "
     f"Model: {'loaded' if model is not None else 'not found — showing heuristic RUL'}"
 )
+
+
