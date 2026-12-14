@@ -58,9 +58,12 @@ def engineer_features(engine_data):
         data["HPC outlet temperature (°R)"].diff().fillna(0)
     )
 
+    # data["cycle_temperature_interaction"] = (
+    #     data["cycle"]
+    #     * data["HPC outlet temperature (°R)"]
+    # )
     data["cycle_temperature_interaction"] = (
-        data["cycle"]
-        * data["HPC outlet temperature (°R)"]
+    data["cycle"] * data["temperature_difference"]
     )
 
     return data
