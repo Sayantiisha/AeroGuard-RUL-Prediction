@@ -796,7 +796,7 @@ if page == "🏠 Dashboard":
             xaxis_title="Engine Cycle", yaxis_title="Normalized value (hover for real reading)"))
 
         apply_global_chart_style(fig)
-        st.plotly_chart(fig, use_container_width=True, key="dash_trend_chart")
+        st.plotly_chart(fig, width="stretch", key="dash_trend_chart")
         if flat_sensors:
             st.caption(
                 f"Note: {', '.join(flat_sensors)} barely change for this engine in the "
@@ -901,7 +901,7 @@ if page == "🏠 Dashboard":
 
     st.plotly_chart(
         gauge,
-        use_container_width=True,
+        width="stretch",
         key="dash_gauge_chart"
     )
 
@@ -1027,7 +1027,7 @@ if page == "🏠 Dashboard":
                                                          gridcolor="#e5e9f2"),
                                         angularaxis=dict(color=TEXT_DARK)),
                              showlegend=True, legend=dict(font=dict(color=TEXT_DARK), orientation="h", y=-0.1))
-        st.plotly_chart(radar, use_container_width=True, key="dash_radar_chart")
+        st.plotly_chart(radar, width="stretch", key="dash_radar_chart")
         st.markdown("</div>", unsafe_allow_html=True)
 
     with c7:
@@ -1086,7 +1086,7 @@ elif page == "📈 Engine Monitoring":
         height=340, margin=dict(l=10, r=10, t=10, b=10),
         xaxis_title="Engine Cycle", yaxis_title=SENSOR_LABELS.get(chosen_sensor, chosen_sensor)))
     apply_global_chart_style(fig1)
-    st.plotly_chart(fig1, use_container_width=True, key="mon_single_sensor_chart")
+    st.plotly_chart(fig1, width="stretch", key="mon_single_sensor_chart")
 
 
     st.markdown(
@@ -1112,7 +1112,7 @@ elif page == "📈 Engine Monitoring":
             legend=dict(font=dict(color=TEXT_DARK), orientation="h",
                         yanchor="bottom", y=1.02, xanchor="right", x=1)))
         apply_global_chart_style(fig2)
-        st.plotly_chart(fig2, use_container_width=True, key="mon_multi_sensor_chart")
+        st.plotly_chart(fig2, width="stretch", key="mon_multi_sensor_chart")
     else:
         st.info("Select at least one sensor above to compare.")
 
@@ -1129,7 +1129,7 @@ elif page == "🗄️ Sensor Data":
     show_cols = st.multiselect(
         "Columns to show", list(engine_df.columns), default=list(engine_df.columns)[:10]
     )
-    st.dataframe(engine_df[show_cols] if show_cols else engine_df, use_container_width=True, height=380)
+    st.dataframe(engine_df[show_cols] if show_cols else engine_df, width="stretch", height=380)
 
     csv_bytes = engine_df.to_csv(index=False).encode("utf-8")
 
@@ -1158,7 +1158,7 @@ elif page == "🗄️ Sensor Data":
     )
 
     st.markdown('<div class="panel-title" style="margin-top:18px;">📊 Descriptive statistics</div>', unsafe_allow_html=True)
-    st.dataframe(engine_df.describe().T, use_container_width=True)
+    st.dataframe(engine_df.describe().T, width="stretch")
 
 
 
@@ -1537,7 +1537,7 @@ elif page == "⏱️ Real-Time Monitoring":
 
         st.dataframe(
             latest_sensor_df,
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -1627,7 +1627,7 @@ elif page == "⏱️ Real-Time Monitoring":
 
             st.plotly_chart(
                 fig_monitor,
-                use_container_width=True,
+                width="stretch",
                 key="realtime_monitor_chart"
             )
 
@@ -1871,7 +1871,7 @@ elif page == "🔍 Anomaly Detection":
                     "Status"
                 ]
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -2022,7 +2022,7 @@ elif page == "🔍 Anomaly Detection":
 
         st.plotly_chart(
             fig_anomaly,
-            use_container_width=True,
+            width="stretch",
             key="sensor_anomaly_chart"
         )
 
@@ -2179,7 +2179,7 @@ elif page == "🔧 Maintenance":
     apply_global_chart_style(fig3)
     st.plotly_chart(
         fig3,
-        use_container_width=True,
+        width="stretch",
         key="maint_rul_trend_chart"
     )
 
