@@ -1,9 +1,10 @@
-
+﻿
 
 import os
 import glob
 import datetime as dt
 
+from click import style
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -23,16 +24,62 @@ def styled_layout(**overrides):
     """Base Plotly layout with dark, always-visible text/axes; pass any
     Plotly layout kwargs (height, legend, xaxis_title, ...) to override
     or extend the defaults without duplicate-keyword errors."""
+
     layout = {
         "plot_bgcolor": "white",
         "paper_bgcolor": "white",
-        "font": dict(color=TEXT_DARK),
-        "xaxis": dict(color=TEXT_DARK, gridcolor="#e5e9f2", title_font=dict(color=TEXT_DARK)),
-        "yaxis": dict(color=TEXT_DARK, gridcolor="#e5e9f2", title_font=dict(color=TEXT_DARK)),
-        "legend": dict(font=dict(color=TEXT_DARK)),
+
+        # All plot text default black
+        "font": dict(
+            color="#000000",
+            family="Arial"
+        ),
+
+        "xaxis": dict(
+            color="#000000",
+            tickfont=dict(color="#000000"),
+            title_font=dict(color="#000000"),
+            gridcolor="#e5e9f2"
+        ),
+
+        "yaxis": dict(
+            color="#000000",
+            tickfont=dict(color="#000000"),
+            title_font=dict(color="#000000"),
+            gridcolor="#e5e9f2"
+        ),
+
+        "legend": dict(
+            font=dict(color="#000000")
+        ),
     }
+
     layout.update(overrides)
     return layout
+
+
+
+def apply_global_chart_style(fig):
+    fig.update_layout(
+        font=dict(color="#000000", family="Arial"),
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#FFFFFF",
+        legend=dict(font=dict(color="#000000"))
+    )
+
+    fig.update_xaxes(
+        title_font=dict(color="#000000"),
+        tickfont=dict(color="#000000"),
+        color="#000000"
+    )
+
+    fig.update_yaxes(
+        title_font=dict(color="#000000"),
+        tickfont=dict(color="#000000"),
+        color="#000000"
+    )
+
+    return fig
 
 # --------------------------------------------------------------------------
 # PAGE CONFIG
@@ -45,10 +92,6 @@ st.set_page_config(
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-# MODEL_PATH = os.path.join(BASE_DIR, "gradient_boosting_model.pkl")
-# SCALER_PATH = os.path.join(BASE_DIR, "scaler.pkl")
-# DATA_DIR = os.path.join(BASE_DIR, "data")
-
 MODEL_PATH = os.path.join(BASE_DIR, "improved_rul_model.pkl")
 SCALER_PATH = os.path.join(BASE_DIR, "improved_scaler.pkl")
 FEATURES_PATH = os.path.join(BASE_DIR, "improved_rul_features.pkl")
@@ -385,9 +428,6 @@ def predict_rul_batch(model, scaler, frame, features):
     return predictions, True
 
 
-# def predict_rul_row(model, scaler, row: pd.Series):
-#     preds, used = predict_rul_batch(model, scaler, pd.DataFrame([row]))
-#     return float(preds[0]), used
 def predict_rul_row(model, scaler, row: pd.Series, features):
     preds, used = predict_rul_batch(
         model, scaler, pd.DataFrame([row]), features
@@ -580,8 +620,6 @@ if engine_df.empty:
 latest = engine_df.iloc[-1]
 prev = engine_df.iloc[-2] if len(engine_df) > 1 else latest
 
-# model, scaler = load_model_and_scaler()
-# rul_pred, model_used = predict_rul_row(model, scaler, latest)
 
 engine_df = engine_df.sort_values("cycle").reset_index(drop=True)
 latest = engine_df.iloc[-1]
@@ -749,11 +787,15 @@ if page == "🏠 Dashboard":
                 line=dict(color=color, width=2), customdata=raw,
                 hovertemplate=f"{label}: %{{customdata:,.2f}} {unit_}<br>Cycle: %{{x}}<extra></extra>",
             ))
+
+        
         fig.update_layout(**styled_layout(
             height=380, margin=dict(l=10, r=10, t=10, b=10),
             legend=dict(font=dict(color=TEXT_DARK), orientation="h",
                         yanchor="bottom", y=1.02, xanchor="right", x=1),
             xaxis_title="Engine Cycle", yaxis_title="Normalized value (hover for real reading)"))
+
+        apply_global_chart_style(fig)
         st.plotly_chart(fig, use_container_width=True, key="dash_trend_chart")
         if flat_sensors:
             st.caption(
@@ -1043,7 +1085,9 @@ elif page == "📈 Engine Monitoring":
     fig1.update_layout(**styled_layout(
         height=340, margin=dict(l=10, r=10, t=10, b=10),
         xaxis_title="Engine Cycle", yaxis_title=SENSOR_LABELS.get(chosen_sensor, chosen_sensor)))
+    apply_global_chart_style(fig1)
     st.plotly_chart(fig1, use_container_width=True, key="mon_single_sensor_chart")
+
 
     st.markdown(
         """<div class="panel-card">
@@ -1067,6 +1111,7 @@ elif page == "📈 Engine Monitoring":
             xaxis_title="Engine Cycle", yaxis_title="Normalized value",
             legend=dict(font=dict(color=TEXT_DARK), orientation="h",
                         yanchor="bottom", y=1.02, xanchor="right", x=1)))
+        apply_global_chart_style(fig2)
         st.plotly_chart(fig2, use_container_width=True, key="mon_multi_sensor_chart")
     else:
         st.info("Select at least one sensor above to compare.")
@@ -1087,9 +1132,29 @@ elif page == "🗄️ Sensor Data":
     st.dataframe(engine_df[show_cols] if show_cols else engine_df, use_container_width=True, height=380)
 
     csv_bytes = engine_df.to_csv(index=False).encode("utf-8")
+
+    st.markdown("""
+        <style>
+        div[data-testid="stDownloadButton"] button:hover {
+            background-color: #16a34a !important;
+            color: #ffffff !important;
+            border-color: #16a34a !important;
+            -webkit-text-fill-color: #ffffff !important;
+        }
+
+        div[data-testid="stDownloadButton"] button:hover p,
+        div[data-testid="stDownloadButton"] button:hover span {
+            color: #ffffff !important;
+            -webkit-text-fill-color: #ffffff !important;
+        }
+        </style>
+    """, unsafe_allow_html=True)
+
     st.download_button(
-        "⬇️ Download this engine's data as CSV", data=csv_bytes,
-        file_name=f"{fd_choice}_engine_{int(engine_id):02d}.csv", mime="text/csv",
+        "⬇️ Download this engine's data as CSV",
+        data=csv_bytes,
+        file_name=f"{fd_choice}_engine_{int(engine_id):02d}.csv",
+        mime="text/csv",
     )
 
     st.markdown('<div class="panel-title" style="margin-top:18px;">📊 Descriptive statistics</div>', unsafe_allow_html=True)
@@ -1116,7 +1181,53 @@ elif page == "⏱️ Real-Time Monitoring":
 
     st.markdown("### Live Cycle Simulation")
 
+
+    # ==========================================================================
+# ENGINE CYCLE NAVIGATION
+# ==========================================================================
+
     prev_col, slider_col, next_col = st.columns([1, 5, 1])
+
+    # Button hover, slider labels and progress text styling
+    st.markdown("""
+        <style>
+        /* Previous and Next button hover */
+        div.stButton > button:hover {
+            background-color: #16a34a !important;
+            color: #ffffff !important;
+            border-color: #16a34a !important;
+        }
+
+        /* Slider label */
+        div[data-testid="stSlider"] label {
+            color: black !important;
+        }
+
+        /* Slider minimum and maximum values */
+        div[data-testid="stSlider"] [data-testid="stTickBar"] {
+            color: #000000 !important;
+        }
+
+        div[data-testid="stSlider"] [data-testid="stTickBar"] * {
+            color: #000000 !important;
+        }
+
+        /* Slider value text */
+        div[data-testid="stSlider"] [data-testid="stThumbValue"] {
+            color: #000000 !important;
+        }
+
+        /* Simulation progress text */
+        div[data-testid="stProgress"] p {
+            color: #000000 !important;
+        }
+
+        div[data-testid="stProgress"] label {
+            color: #000000 !important;
+        }
+        </style>
+    """, unsafe_allow_html=True)
+
 
     with prev_col:
         if st.button("◀ Previous", key="realtime_prev"):
@@ -1153,10 +1264,12 @@ elif page == "⏱️ Real-Time Monitoring":
         risk_label = "Critical"
         health_label = "Critical"
         maintenance_alert = "Immediate inspection required"
+
     elif current_rul <= 60:
         risk_label = "Warning"
         health_label = "Warning"
         maintenance_alert = "Schedule preventive maintenance"
+
     else:
         risk_label = "Normal"
         health_label = "Healthy"
@@ -1172,6 +1285,7 @@ elif page == "⏱️ Real-Time Monitoring":
         text=f"Simulation Progress: {selected_index + 1}/{total_cycles} cycles"
     )
 
+
     alert_colors = {
         "Critical": "#dc2626",
         "Warning": "#d97706",
@@ -1179,6 +1293,9 @@ elif page == "⏱️ Real-Time Monitoring":
     }
 
     alert_color = alert_colors[risk_label]
+
+
+        
 
     st.markdown(
         f"""
@@ -1211,6 +1328,16 @@ elif page == "⏱️ Real-Time Monitoring":
         unsafe_allow_html=True
     )
 
+    st.markdown(
+        """
+        <style>
+        h3 {
+            color: #000000 !important;
+            }
+        </style>
+        """,
+        unsafe_allow_html=True
+            )
 
     # HEADER
     st.markdown(
@@ -1424,6 +1551,14 @@ elif page == "⏱️ Real-Time Monitoring":
 
     if sensor_options:
 
+        st.markdown("""
+        <style>
+        div[data-testid="stMultiSelect"] label {
+            color: #000000 !important;
+        }
+        </style>
+        """, unsafe_allow_html=True)
+
         selected_monitor_sensors = st.multiselect(
             "Select sensors to monitor",
             sensor_options,
@@ -1453,31 +1588,42 @@ elif page == "⏱️ Real-Time Monitoring":
 
             fig_monitor.update_layout(
                 height=420,
-                paper_bgcolor="#ffffff",
-                plot_bgcolor="#ffffff",
+                paper_bgcolor="#FFFFFF",
+                plot_bgcolor="#FFFFFF",
                 font=dict(
-                    color="#1f2937",
-                    family="Arial"
+                    color="#000000",
+                    family="Arial",
+                    size=12
                 ),
+                title_font=dict(color="#000000"),
                 xaxis=dict(
                     title="Engine Cycle",
-                    color="#334155",
-                    gridcolor="#343434"
+                    title_font=dict(color="#000000"),
+                    tickfont=dict(color="#000000"),
+                    color="#000000",
+                    gridcolor="#e2e8f0",
+                    zerolinecolor="#cbd5e1"
                 ),
                 yaxis=dict(
                     title="Sensor Reading",
-                    color="#334155",
-                    gridcolor="#e2e8f0"
+                    title_font=dict(color="#000000"),
+                    tickfont=dict(color="#000000"),
+                    color="#000000",
+                    gridcolor="#e2e8f0",
+                    zerolinecolor="#cbd5e1"
                 ),
                 legend=dict(
                     orientation="h",
                     yanchor="bottom",
                     y=1.02,
                     xanchor="right",
-                    x=1
+                    x=1,
+                    font=dict(color="#000000")
                 ),
                 margin=dict(l=15, r=15, t=45, b=15)
             )
+
+
 
             st.plotly_chart(
                 fig_monitor,
@@ -1903,67 +2049,6 @@ elif page == "🔍 Anomaly Detection":
         )
 
 
-
-# ==========================================================================
-# PAGE 4 — MAINTENANCE
-# ==========================================================================
-# elif page == "🔧 Maintenance":
-    # m1, m2, m3 = st.columns(3)
-    # with m1:
-    #     st.markdown(
-    #         f"""<div class="kpi-card"><div class="kpi-label">📊 Predicted RUL</div>
-    #         <div class="kpi-value">{rul_pred:,.0f} cycles</div>
-    #         <div class="kpi-sub">{'Model prediction' if model_used else 'Heuristic estimate'}</div></div>""",
-    #         unsafe_allow_html=True)
-    # with m2:
-    #     st.markdown(
-    #         f"""<div class="kpi-card"><div class="kpi-label">❤️ Health Level</div>
-    #         <div class="kpi-value" style="color:{health_color};">{health_label}</div></div>""",
-    #         unsafe_allow_html=True)
-    # with m3:
-    #     st.markdown(
-    #         f"""<div class="kpi-card"><div class="kpi-label">🚨 Risk Status</div>
-    #         <div class="kpi-value" style="color:{health_color};">{risk_label}</div></div>""",
-    #         unsafe_allow_html=True)
-
-    # rul_series, _ = predict_rul_batch(model, scaler, engine_df, features)
-    
-    # st.markdown(
-    #     """<div class="panel-card">
-    #     <div class="panel-title">📉 RUL Trend Across Cycles</div>
-    #     <div class="panel-sub">How the predicted remaining useful life changes cycle by cycle.</div>
-    #     </div>""", unsafe_allow_html=True)
-    # fig3 = go.Figure()
-
-    # valid_mask = ~np.isnan(rul_series)
-    # fig3.add_trace(go.Scatter(
-    #                             x=engine_df.loc[valid_mask, "cycle"],
-    #                             y=rul_series[valid_mask],
-    #                             mode="lines",
-    #                            line=dict(color="#dc2626", width=2), fill="tozeroy",
-    #                            fillcolor="rgba(220,38,38,0.08)"))
-    # fig3.add_hline(y=30, line_dash="dash", line_color="#f59e0b", annotation_text="Critical threshold")
-    # fig3.update_layout(**styled_layout(
-    #     height=320, margin=dict(l=10, r=10, t=10, b=10),
-    #     xaxis_title="Engine Cycle", yaxis_title="Predicted RUL"))
-    # st.plotly_chart(fig3, use_container_width=True, key="maint_rul_trend_chart")
-
-    # if rul_pred < 30:
-    #     st.markdown(
-    #         f"""<div class="alert-box"><b>⚠️ Maintenance Alert</b><br/>
-    #         Predicted RUL is only <b>{rul_pred:,.0f} cycles</b> for Engine #{int(engine_id):02d}.
-    #         Schedule an inspection soon to avoid unplanned downtime.</div>""", unsafe_allow_html=True)
-    # else:
-    #     st.markdown(
-    #         f"""<div class="alert-box"><b>✅ No Urgent Action Needed</b><br/>
-    #         Predicted RUL is <b>{rul_pred:,.0f} cycles</b>. Engine parameters are within expected operating bounds.
-    #         </div>""", unsafe_allow_html=True)
-
-    # render_ai_recommendation_panel(rul_pred, health_label, hpc_change, risk_label, cycle_now)
-
-
-
-
 # ==========================================================================
 # PAGE 4 — MAINTENANCE
 # ==========================================================================
@@ -2091,7 +2176,7 @@ elif page == "🔧 Maintenance":
             yaxis_title="Predicted RUL"
         )
     )
-
+    apply_global_chart_style(fig3)
     st.plotly_chart(
         fig3,
         use_container_width=True,
@@ -2101,6 +2186,7 @@ elif page == "🔧 Maintenance":
     # --------------------------------------------------
     # PREDICTIVE MAINTENANCE RESULTS
     # --------------------------------------------------
+    
     st.markdown("---")
     st.markdown(
         """
@@ -2179,8 +2265,72 @@ elif page == "🔧 Maintenance":
                 unsafe_allow_html=True
             )
 
-        # SENSOR ANOMALY INFORMATION
-        st.markdown("### Sensor Anomaly Summary")
+    # --------------------------------------------------
+    # SENSOR ANOMALY INFORMATION
+    # --------------------------------------------------
+
+        st.markdown("""
+            <style>
+            /* Anomaly Summary heading */
+            .anomaly-summary-heading {
+                color: #000000 !important;
+                font-size: 22px;
+                font-weight: 700;
+                margin-bottom: 15px;
+            }
+
+            /* Metric labels */
+            div[data-testid="stMetricLabel"] p {
+                color: #000000 !important;
+                font-weight: 600 !important;
+            }
+
+            /* Metric values */
+            div[data-testid="stMetricValue"] {
+                color: #000000 !important;
+                font-weight: 700 !important;
+            }
+
+            /* Metric delta text */
+            div[data-testid="stMetricDelta"] {
+                color: #000000 !important;
+            }
+
+            /* Mobile responsive spacing */
+            @media (max-width: 640px) {
+                .anomaly-summary-heading {
+                    font-size: 19px;
+                }
+
+                div[data-testid="stMetricValue"] {
+                    font-size: 22px !important;
+                }
+
+                div[data-testid="stMetricLabel"] p {
+                    font-size: 12px !important;
+                    color: #000000 !important;
+                }
+            }
+            </style>
+        """, unsafe_allow_html=True)
+
+        st.markdown(
+            '<div class="anomaly-summary-heading">Sensor Anomaly Summary</div>',
+            unsafe_allow_html=True
+        )
+
+        st.markdown("""
+            <style>
+            div[data-testid="stMetric"] label,
+            div[data-testid="stMetric"] [data-testid="stMetricLabel"],
+            div[data-testid="stMetric"] [data-testid="stMetricLabel"] *,
+            div[data-testid="stMetric"] label p {
+                color: #000000 !important;
+                -webkit-text-fill-color: #000000 !important;
+                opacity: 1 !important;
+            }
+            </style>
+        """, unsafe_allow_html=True)
 
         a1, a2, a3 = st.columns(3)
 
@@ -2190,6 +2340,7 @@ elif page == "🔧 Maintenance":
             "Anomaly Percentage",
             f"{anomaly_percentage:.2f}%"
         )
+
 
         # RECOMMENDATION
         st.markdown(
@@ -2263,6 +2414,18 @@ elif page == "🔧 Maintenance":
         risk_label,
         cycle_now
     )
+
+
+
+st.markdown("""
+    <style>
+    div[data-testid="stCaptionContainer"] p {
+        color: #1e293b !important;
+        -webkit-text-fill-color: #1e293b !important;
+        opacity: 1 !important;
+    }
+    </style>
+""", unsafe_allow_html=True)
 
 
 st.caption(
