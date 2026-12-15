@@ -94,8 +94,8 @@ Model performance is evaluated using:
 | Development | Jupyter Notebook, VS Code |
 | Version Control | Git, GitHub |
 
----
 
+<!-- 
 ## 📂 Project Structure
 
 Project Structure
@@ -141,7 +141,54 @@ AeroGuard-RUL-Prediction/
 ├── requirements.txt
 ├── README.md
 └── .gitignore
----
+--- -->
+
+## 📂 Project Structure
+
+```text
+AeroGuard-RUL-Prediction/
+│
+├── app.py
+├── train_improved_rul.py
+├── engine_health.py
+├── predictive_maintenance.py
+├── realtime_monitor.py
+├── sensor_anomaly.py
+│
+├── data/
+│   ├── train_FD001_descriptive.csv
+│   ├── train_FD002_descriptive.csv
+│   ├── train_FD003_descriptive.csv
+│   ├── train_FD004_descriptive.csv
+│   ├── test_FD001_descriptive.csv
+│   ├── test_FD002_descriptive.csv
+│   ├── test_FD003_descriptive.csv
+│   └── test_FD004_descriptive.csv
+│
+├── gradient_boosting_model.pkl
+├── scaler.pkl
+├── improved_rul_model.pkl
+├── improved_scaler.pkl
+├── improved_rul_features.pkl
+│
+├── engine_health_scores.csv
+├── predictive_maintenance_results.csv
+├── realtime_monitor_results.csv
+├── sensor_anomaly_results.csv
+├── sensor_anomaly_details.csv
+│
+├── model_comparison.csv
+├── independent_test_comparison.csv
+├── feature_engineering_model_comparison.csv
+├── rul_target_comparison.csv
+├── rul_trend_engine_1.csv
+│
+├── real-time-aircraft-engine-failure-prediction.ipynb
+├── requirements.txt
+├── README.md
+└── .gitignore
+```
+
 
 ## 📊 Dataset
 
